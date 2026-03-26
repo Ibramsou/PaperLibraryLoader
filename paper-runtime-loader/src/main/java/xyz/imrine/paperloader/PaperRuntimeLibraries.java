@@ -4,9 +4,14 @@ import io.papermc.paper.plugin.loader.PluginClasspathBuilder;
 import io.papermc.paper.plugin.loader.library.impl.JarLibrary;
 import io.papermc.paper.plugin.loader.library.impl.MavenLibraryResolver;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -44,6 +49,11 @@ public final class PaperRuntimeLibraries {
         private Path localRepositoryOverride;
         private boolean includeLocalRepository = true;
         private boolean includeMavenCentral = true;
+        private static final Duration CENTRAL_PROBE_TIMEOUT = Duration.ofSeconds(3);
+        private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(CENTRAL_PROBE_TIMEOUT)
+            .build();
 
         public Builder includeLocalRepository(boolean enabled) {
             this.includeLocalRepository = enabled;
@@ -107,12 +117,25 @@ public final class PaperRuntimeLibraries {
                 return;
             }
 
-            LinkedHashSet<ArtifactSpec> unresolvedArtifacts = new LinkedHashSet<>(artifacts);
-            if (includeLocalRepository) {
-                resolveFromLocalMaven(classpathBuilder, unresolvedArtifacts);
+            LinkedHashSet<ArtifactSpec> localCandidates = new LinkedHashSet<>();
+            LinkedHashSet<ArtifactSpec> remoteCandidates = new LinkedHashSet<>();
+
+            for (ArtifactSpec artifactSpec : artifacts) {
+                Optional<ArtifactSpec> centralRelease = resolveCentralReleaseCandidate(artifactSpec);
+                if (centralRelease.isPresent()) {
+                    // Snapshot declared by plugin, but a release exists on central: prefer remote release.
+                    remoteCandidates.add(centralRelease.get());
+                } else {
+                    localCandidates.add(artifactSpec);
+                }
             }
 
-            if (unresolvedArtifacts.isEmpty()) {
+            if (includeLocalRepository && !localCandidates.isEmpty()) {
+                resolveFromLocalMaven(classpathBuilder, localCandidates);
+            }
+
+            remoteCandidates.addAll(localCandidates);
+            if (remoteCandidates.isEmpty()) {
                 return;
             }
 
@@ -120,11 +143,74 @@ public final class PaperRuntimeLibraries {
             for (RepositorySpec repositorySpec : resolveRemoteRepositories()) {
                 resolver.addRepository(repositorySpec.toRemoteRepository());
             }
-            for (ArtifactSpec artifactSpec : unresolvedArtifacts) {
+            for (ArtifactSpec artifactSpec : remoteCandidates) {
                 resolver.addDependency(new Dependency(artifactSpec.toDefaultArtifact(), null));
             }
 
             classpathBuilder.addLibrary(resolver);
+        }
+
+        private Optional<ArtifactSpec> resolveCentralReleaseCandidate(ArtifactSpec artifactSpec) {
+            if (!includeMavenCentral || !artifactSpec.version().endsWith("-SNAPSHOT")) {
+                return Optional.empty();
+            }
+
+            ArtifactSpec releaseCandidate = withoutSnapshotSuffix(artifactSpec);
+            return existsOnMavenCentral(releaseCandidate) ? Optional.of(releaseCandidate) : Optional.empty();
+        }
+
+        private boolean existsOnMavenCentral(ArtifactSpec artifactSpec) {
+            if (!"jar".equals(artifactSpec.extension())) {
+                return false;
+            }
+
+            String groupPath = artifactSpec.groupId().replace('.', '/');
+            String artifactBaseName = artifactSpec.classifier() == null
+                ? artifactSpec.artifactId() + "-" + artifactSpec.version()
+                : artifactSpec.artifactId() + "-" + artifactSpec.version() + "-" + artifactSpec.classifier();
+
+            String baseUrl = RepositorySpec.mavenCentralMirror().url();
+            String pomUrl = baseUrl + "/" + groupPath + "/" + artifactSpec.artifactId() + "/" + artifactSpec.version() + "/" + artifactBaseName + ".pom";
+            return urlExists(pomUrl);
+        }
+
+        private boolean urlExists(String url) {
+            try {
+                HttpRequest headRequest = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(CENTRAL_PROBE_TIMEOUT)
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody())
+                    .build();
+                HttpResponse<Void> headResponse = HTTP_CLIENT.send(headRequest, HttpResponse.BodyHandlers.discarding());
+                int status = headResponse.statusCode();
+                if (status >= 200 && status < 300) {
+                    return true;
+                }
+                if (status == 405 || status == 501) {
+                    HttpRequest getRequest = HttpRequest.newBuilder(URI.create(url))
+                        .timeout(CENTRAL_PROBE_TIMEOUT)
+                        .GET()
+                        .build();
+                    HttpResponse<Void> getResponse = HTTP_CLIENT.send(getRequest, HttpResponse.BodyHandlers.discarding());
+                    int getStatus = getResponse.statusCode();
+                    return getStatus >= 200 && getStatus < 300;
+                }
+                return false;
+            } catch (Exception ignored) {
+                // Network / TLS / timeout errors must not break plugin loading; fallback to local strategy.
+                return false;
+            }
+        }
+
+        private ArtifactSpec withoutSnapshotSuffix(ArtifactSpec artifactSpec) {
+            String version = artifactSpec.version();
+            String releaseVersion = version.substring(0, version.length() - "-SNAPSHOT".length());
+            return new ArtifactSpec(
+                artifactSpec.groupId(),
+                artifactSpec.artifactId(),
+                releaseVersion,
+                artifactSpec.classifier(),
+                artifactSpec.extension()
+            );
         }
 
         private void resolveFromLocalMaven(PluginClasspathBuilder classpathBuilder, LinkedHashSet<ArtifactSpec> unresolvedArtifacts) {
