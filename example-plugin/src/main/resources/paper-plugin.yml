@@ -1,0 +1,6 @@
+name: PaperRuntimeLoaderExample
+version: ${version}
+main: xyz.imrine.example.ExamplePlugin
+loader: xyz.imrine.example.ExamplePluginLoader
+api-version: '1.21'
+

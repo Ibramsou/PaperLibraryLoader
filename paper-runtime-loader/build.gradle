@@ -1,0 +1,57 @@
+plugins {
+    id 'java-library'
+    id 'signing'
+    id 'com.vanniktech.maven.publish' version '0.36.0'
+}
+
+dependencies {
+    compileOnly "io.papermc.paper:paper-api:${rootProject.paperApiVersion}"
+    testImplementation "io.papermc.paper:paper-api:${rootProject.paperApiVersion}"
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+mavenPublishing {
+    coordinates('xyz.imrine', 'paper-library-loader', '1.0.0')
+
+    publishToMavenCentral(true)
+
+    pom {
+        name = 'Paper Library Loader'
+        description = 'Small runtime Maven dependency loader helper for Paper plugins.'
+        url = 'https://github.com/imrine/paper-library-loader'
+
+        licenses {
+            license {
+                name = 'MIT License'
+                url = 'https://opensource.org/license/mit/'
+            }
+        }
+
+        developers {
+            developer {
+                id = 'imrine'
+                name = 'Imrine'
+            }
+        }
+
+        scm {
+            connection = 'scm:git:https://github.com/imrine/paper-library-loader.git'
+            developerConnection = 'scm:git:ssh://git@github.com:imrine/paper-library-loader.git'
+            url = 'https://github.com/imrine/paper-library-loader'
+        }
+    }
+}
+
+// Support the user's key-file based setup in ~/.gradle/gradle.properties
+final signingKeyFile = findProperty('signingInMemoryKeyFile')?.toString()
+final signingKeyPassword = findProperty('signingInMemoryKeyPassword')?.toString()
+
+if (signingKeyFile) {
+    signing {
+        useInMemoryPgpKeys(file(signingKeyFile).text, signingKeyPassword)
+        sign(publishing.publications)
+    }
+}

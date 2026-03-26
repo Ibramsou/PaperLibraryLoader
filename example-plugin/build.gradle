@@ -1,0 +1,54 @@
+plugins {
+    id 'java'
+    id 'com.gradleup.shadow' version '9.0.0'
+}
+
+repositories {
+    mavenCentral()
+    mavenLocal()
+}
+
+configurations {
+    shadeLoader
+    compileOnly.extendsFrom(shadeLoader)
+}
+
+dependencies {
+    compileOnly "io.papermc.paper:paper-api:${rootProject.paperApiVersion}"
+    compileOnly "xyz.imrine:kash-helper-common:0.0.1-SNAPSHOT"
+    compileOnly "xyz.imrine:kash-helper-paper:0.0.1-SNAPSHOT"
+    shadeLoader project(':paper-runtime-loader')
+}
+
+def pluginVersion = project.version.toString()
+
+tasks.processResources {
+    inputs.property('version', pluginVersion)
+    filesMatching('paper-plugin.yml') {
+        expand(version: pluginVersion)
+    }
+}
+
+tasks.jar {
+    enabled = false
+}
+
+tasks.shadowJar {
+    archiveClassifier.set('')
+    configurations = [project.configurations.shadeLoader]
+}
+
+tasks.assemble {
+    dependsOn tasks.shadowJar
+}
+
+def shadedJar = tasks.named('shadowJar')
+
+tasks.register('devJar', Copy) {
+    dependsOn shadedJar
+    from(shadedJar.flatMap { it.archiveFile })
+    into layout.projectDirectory.dir('run/plugins')
+    rename { String fileName ->
+        fileName.replace('.jar', '-dev.jar')
+    }
+}

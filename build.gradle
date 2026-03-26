@@ -1,0 +1,33 @@
+plugins {
+    id 'base'
+}
+
+group = 'xyz.imrine'
+version = '1.0.1'
+
+
+ext {
+    paperApiVersion = '1.21.4-R0.1-SNAPSHOT'
+}
+
+subprojects {
+    apply plugin: 'java-library'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(21)
+        }
+    }
+
+    repositories {
+        mavenCentral()
+        maven {
+            name = 'papermc'
+            url = uri('https://repo.papermc.io/repository/maven-public/')
+        }
+    }
+
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+    }
+}
