@@ -14,7 +14,7 @@ dependencies {
 }
 
 mavenPublishing {
-    coordinates('xyz.imrine', 'paper-library-loader', '1.0.0')
+    coordinates('xyz.imrine', 'paper-library-loader', parent.version)
 
     publishToMavenCentral(true)
 
